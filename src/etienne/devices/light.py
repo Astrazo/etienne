@@ -79,4 +79,4 @@ class Light:
 
     def get_tools(self) -> list[Callable]:
         """Return the light operations available to ollama."""
-        return [self.turn_on, self.turn_off]
+        return [self.get_state, self.turn_on, self.turn_off]

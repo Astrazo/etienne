@@ -457,6 +457,7 @@ class Speaker:
     def get_tools(self) -> list[Callable]:
         """Return the speaker operations available to ollama."""
         return [
+            self.get_state,
             self.play_tracks,
             self.play_album,
             self.play_artist,

@@ -1,25 +1,31 @@
+import asyncio
 from collections.abc import Callable
 from typing import Annotated, Literal
 from uuid import UUID
+from loguru import logger
 
 from pydantic import Field, StringConstraints, validate_call
 
 from ..integrations import HomeAssistantClient, JellyfinClient
+from ..integrations.jellyfin import JellyfinSessionUnavailable
 from .models import TvState
 
-TVApp = Literal["disney", "netflix", "crunchyroll", "youtube"]
+TVApp = Literal["disney", "netflix", "crunchyroll", "youtube", "jellyfin"]
 TVKey = Literal[
     "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "DPAD_CENTER", "BACK", "HOME"
 ]
 TVText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 SeasonNumber = Annotated[int, Field(ge=0)]
 
-APP_ACTIVITIES: dict[TVApp, str] = {
+APP_LINKS: dict[str, str] = {
     "disney": "https://www.disneyplus.com",
     "netflix": "netflix://",
     "crunchyroll": "com.crunchyroll.crunchyroid",
     "youtube": "https://www.youtube.com",
+    "jellyfin": "org.jellyfin.androidtv"
 }
+STARTUP_ATTEMPTS = 10
+STARTUP_POLL_SECONDS = 1
 
 
 class TV:
@@ -43,15 +49,33 @@ class TV:
         self.jellyfin_device_id = jellyfin_device_id
 
     async def get_state(self) -> TvState:
-        """Read Home Assistant's latest known TV state."""
-        if self.ha_entity_id is None:
+        """Read the TV's latest known state from Android TV Remote."""
+        if self.ha_remote_entity_id is None:
             raise NotImplementedError(
-                "TV state reading requires a Home Assistant entity"
+                "TV state reading requires a Home Assistant remote entity"
             )
 
-        # Fetch and validate the media-player observation.
-        response = await self.ha_client.get_state(self.ha_entity_id)
+        # Fetch and validate the Home Assistant observation.
+        response = await self.ha_client.get_state(self.ha_remote_entity_id)
         return TvState.model_validate(response)
+    
+    async def turn_on(self) -> None:
+        """Turn on this TV."""
+        await self.ha_client.call_service(
+            "remote",
+            "turn_on",
+            {"entity_id": self.ha_remote_entity_id},
+        )
+        return f"{self.display_name} turned on successfully."
+
+    async def turn_off(self) -> None:
+        """Turn on this TV."""
+        await self.ha_client.call_service(
+            "remote",
+            "turn_off",
+            {"entity_id": self.ha_remote_entity_id},
+        )
+        return f"{self.display_name} turned off successfully."
 
     @validate_call
     async def send_key(self, command: TVKey) -> None:
@@ -78,31 +102,52 @@ class TV:
             )
 
     @validate_call
-    async def open_app(self, app: TVApp) -> None:
-        """Launch a supported app when the user asks to open it on the selected TV.
+    async def open_app(self, app: TVText) -> None:
+        """Wait for the selected TV to report on before launching an app.
 
         Args:
-            app (TVApp): App shortcut: disney, netflix, crunchyroll, or youtube.
+            app (TVText): App shortcut such as netflix, youtube, or jellyfin.
 
         Raises:
             NotImplementedError: The TV has no Home Assistant remote entity configured.
+            TimeoutError: The TV did not report that it was on.
         """
-        
         if self.ha_remote_entity_id is None:
             raise NotImplementedError(
-                "TV commands require a Home Assistant remote entity, and has not been provided." \
-                "No call to the TV has been made."
+                "Launching a TV activity requires a Home Assistant remote entity"
             )
 
-        # Grab the activity url
-        activity_url = APP_ACTIVITIES[app]
+        # Resolve the shortcut before sending any commands.
+        app_link = APP_LINKS[app]
 
-        # Pass the activity to Android TV Remote.
+        # Power on without an activity, then wait for the remote to confirm it.
+        observation = await self.get_state()
+        if observation.state != "on":
+            await self.ha_client.call_service(
+                "remote",
+                "turn_on",
+                {"entity_id": self.ha_remote_entity_id},
+            )
+            await self._wait_until_on()
+           
+        # With the TV on, send the activity to launch the app.
         await self.ha_client.call_service(
             "remote",
             "turn_on",
-            {"entity_id": self.ha_remote_entity_id, "activity": activity_url},
+            {"entity_id": self.ha_remote_entity_id, "activity": app_link},
         )
+
+    async def _wait_until_on(self) -> None:
+        """Poll the remote power state until the TV reports on."""
+        for attempt in range(STARTUP_ATTEMPTS):
+            if attempt > 0:
+                await asyncio.sleep(STARTUP_POLL_SECONDS)
+            observation = await self.get_state()
+            if observation.state == "on":
+                logger.info("The TV is now on.")
+                return
+
+        raise TimeoutError("The TV did not report that it was on before launching the app")
 
     @validate_call
     async def search_on_jellyfin(self, title: TVText) -> list[dict]:
@@ -126,7 +171,7 @@ class TV:
 
     @validate_call
     async def play_on_jellyfin(self, item_id: UUID) -> str:
-        """Request playback on the selected TV once the movie or episode is identified.
+        """Wake the selected TV if needed and request playback of an identified item.
 
         Args:
             item_id (UUID): The matching movie or episode ID from search_jellyfin
@@ -134,7 +179,8 @@ class TV:
 
         Raises:
             NotImplementedError: Jellyfin playback is not configured for this TV.
-            JellyfinSessionUnavailable: No unique active Jellyfin session matches this TV.
+            TimeoutError: The TV did not report that it was on.
+            JellyfinSessionUnavailable: The TV has no usable Jellyfin session.
 
         Returns:
             str: Confirmation that Jellyfin accepted the playback request.
@@ -142,15 +188,35 @@ class TV:
         if self.jellyfin_client is None or self.jellyfin_device_id is None:
             raise NotImplementedError("Jellyfin playback is not configured for this TV")
 
-        # Submit playback to the mapped Jellyfin device.
-        await self.jellyfin_client.play(self.jellyfin_device_id, item_id)
+        # If the TV is off, wake it and open Jellyfin.
+        observation = await self.get_state()
+        attempts = 1
+
+        # IF the TV is off, open jellyfin
+        if observation.state in ("off", "standby"):
+            await self.open_app("jellyfin")
+            attempts = STARTUP_ATTEMPTS
+
+        # Wait for a usable session after waking. A missing session means no play
+        # command was sent, so only that failure is safe to retry here.
+        for attempt in range(1, attempts + 1):
+            try:
+                await self.jellyfin_client.play(self.jellyfin_device_id, item_id)
+            except JellyfinSessionUnavailable:
+                if attempt == attempts:
+                    raise
+                await asyncio.sleep(STARTUP_POLL_SECONDS)
+            else:
+                break
+
         return "Jellyfin playback request submitted."
 
     def get_tools(self) -> list[Callable]:
         """Expose the operations configured for this TV to the assistant."""
         return [
+            self.get_state,
             self.send_key,
             self.open_app,
             self.search_on_jellyfin,
-            self.play_on_jellyfin
+            self.play_on_jellyfin,
         ]

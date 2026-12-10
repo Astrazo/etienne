@@ -55,9 +55,9 @@ async def send_key(command: TVKey, tv: TVDependency):
 
 
 @tv_router.post("/{device_id}/remote/activity")
-async def open_activity(activity: TVText, tv: TVDependency):
+async def open_activity(app: TVText, tv: TVDependency):
     with tv_service_errors("Home Assistant"):
-        await tv.open_activity(activity)
+        await tv.open_app(app)
     return {"status": "submitted"}
 
 
@@ -84,6 +84,6 @@ async def list_jellyfin_episodes(
 
 @tv_router.post("/{device_id}/jellyfin/play/{item_id}")
 async def play_jellyfin(item_id: UUID, tv: TVDependency):
-    with tv_service_errors("Jellyfin"):
+    with tv_service_errors("Home Assistant or Jellyfin"):
         message = await tv.play_on_jellyfin(item_id)
     return {"status": "submitted", "message": message}

@@ -41,16 +41,10 @@ HOME_ASSISTANT_TOKEN = os.getenv("HA_TOKEN")
 ha_client = HomeAssistantClient(config.home_assistant_url, HOME_ASSISTANT_TOKEN)
 logger.info("Home Assistant client configured")
 
-# Build the Jellyfin client only when the integration is configured.
-jellyfin_client = None
-if config.jellyfin is not None:
-    jellyfin_token = os.getenv("JELLYFIN_TOKEN")
-    if not jellyfin_token:
-        logger.error("JELLYFIN_TOKEN is required when [jellyfin] is configured")
-        raise SystemExit(1)
-
-    jellyfin_client = JellyfinClient(config.jellyfin.url, jellyfin_token)
-    logger.info("Jellyfin client configured")
+# Build the Jellyfin client when the integration.
+JELLYFIN_TOKEN = os.getenv("JELLYFIN_TOKEN")
+jellyfin_client = JellyfinClient(config.jellyfin.url, JELLYFIN_TOKEN)
+logger.info("Jellyfin client configured")
 
 # Build ollama client
 ollama_client = OllamaClient(
