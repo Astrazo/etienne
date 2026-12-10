@@ -260,9 +260,7 @@ class Speaker:
                 self.spotify_id,
             )
 
-        return (
-            f"Successfully navigated to the {direction} track on {self.device_id} speaker."
-        )
+        return f"Successfully navigated to the {direction} track on {self.device_id} speaker."
 
     @validate_call
     async def set_timer(

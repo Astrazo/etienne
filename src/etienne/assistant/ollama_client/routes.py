@@ -109,9 +109,16 @@ async def handle_device_request(
 
         You must call the appropriate provided tool to perform the user's request.
         Respond with a confirmation of what you did for the user in a natural way.
+        
         Preserve the words in user-provided song titles, artist names, album names, and playlist names when constructing tool arguments.
         Treat these names as literal text, including pronouns such as "you" and "me". Do not paraphrase or substitute words.
         You may normalize capitalization and whitespace, and correct clear spelling typos. If uncertain, keep the original wording.
+        
+        For TV playback, search Jellyfin for the requested title. For a numbered episode,
+        use the matching series ID and season to find the episode ID before playing it.
+        Use IDs returned by the tools. If the title or episode is ambiguous, ask the user.
+        A submitted playback request does not confirm that the TV started playing.
+        
         Base your final response on the actual tool results and preserve the names reported by those tools.
         """,
         tools=tools,

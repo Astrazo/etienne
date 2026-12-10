@@ -41,9 +41,7 @@ class LayaClient:
         )
 
         # Return the device
-        return devices[
-            device_key_decision.device_key
-        ], device_type_decision.device_type
+        return devices[device_key_decision.device_key], device_type_decision.device_type
 
     def _identify_device_type(self, utterance) -> DeviceTypeDecision:
         """Decide what device can handle this request

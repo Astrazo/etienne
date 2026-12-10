@@ -1,7 +1,7 @@
 """Code to handle external integrations i.e providers"""
 
-from .adb import ADBClient
 from .home_assistant import HomeAssistantClient
+from .jellyfin import JellyfinClient
 from .spotify import SpotifyClient
 
-__all__ = ["ADBClient", "HomeAssistantClient", "SpotifyClient"]
+__all__ = ["HomeAssistantClient", "JellyfinClient", "SpotifyClient"]

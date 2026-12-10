@@ -62,6 +62,7 @@ class LightState(BaseModel):
     last_updated: datetime | None = None
     last_reported: datetime | None = None
 
+
 class LightGroupState(BaseModel):
     devices: dict[str, LightState]
 
@@ -75,6 +76,7 @@ class TvAttributes(BaseModel):
     source: str | None = None
     volume_level: float | None = Field(default=None, ge=0, le=1)
     is_volume_muted: bool | None = None
+
 
 # Comes from HA
 class TvState(BaseModel):

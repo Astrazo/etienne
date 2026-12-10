@@ -46,7 +46,7 @@ class QueryClassification(BaseModel):
                 )
         elif self.clarification_question is not None:
             raise ValueError("Only the clarification route may specify a question")
-        
+
         if self.route == "general" and self.query_classification is None:
             raise ValueError("The general route requires a query classification")
 

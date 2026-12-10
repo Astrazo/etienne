@@ -9,7 +9,7 @@ from .assistant.laya_client import LayaClient
 from .assistant.ollama_client import OllamaClient
 from .config import load_config
 from .home import Home
-from .integrations import ADBClient, HomeAssistantClient, SpotifyClient
+from .integrations import HomeAssistantClient, JellyfinClient, SpotifyClient
 
 logger.info("Starting Etienne")
 
@@ -41,12 +41,16 @@ HOME_ASSISTANT_TOKEN = os.getenv("HA_TOKEN")
 ha_client = HomeAssistantClient(config.home_assistant_url, HOME_ASSISTANT_TOKEN)
 logger.info("Home Assistant client configured")
 
-# Build ADB Clients
-adb_clients = {
-    device_id: ADBClient(device_id=device_id, host=tv.host, port=tv.port)
-    for device_id, tv in config.tvs.items()
-}
-logger.info("ADB clients configured")
+# Build the Jellyfin client only when the integration is configured.
+jellyfin_client = None
+if config.jellyfin is not None:
+    jellyfin_token = os.getenv("JELLYFIN_TOKEN")
+    if not jellyfin_token:
+        logger.error("JELLYFIN_TOKEN is required when [jellyfin] is configured")
+        raise SystemExit(1)
+
+    jellyfin_client = JellyfinClient(config.jellyfin.url, jellyfin_token)
+    logger.info("Jellyfin client configured")
 
 # Build ollama client
 ollama_client = OllamaClient(
@@ -59,7 +63,7 @@ logger.info("Ollama client configured")
 
 
 # Build Home instance
-home = Home(ha_client, spotify_client, adb_clients, config)
+home = Home(ha_client, spotify_client, config, jellyfin_client)
 logger.info("Home instance created")
 
 app = init_app(home, laya_client, ollama_client)

@@ -10,7 +10,7 @@ from spotipy.exceptions import SpotifyException
 
 from .config import HomeConfig
 from .devices import TV, Device, Light, LightGroup, Speaker
-from .integrations import ADBClient, HomeAssistantClient, SpotifyClient
+from .integrations import HomeAssistantClient, JellyfinClient, SpotifyClient
 
 
 class Home:
@@ -18,13 +18,13 @@ class Home:
         self,
         ha_client: HomeAssistantClient,
         spotify_client: SpotifyClient,
-        adb_clients: dict[str, ADBClient],
         config: HomeConfig,
+        jellyfin_client: JellyfinClient | None = None,
     ):
         self.ha_client = ha_client
         self.spotify_client = spotify_client
-        self.adb_clients = adb_clients
         self.config = config
+        self.jellyfin_client = jellyfin_client
 
         self.lights: dict[str, Light] = {}
         self.speakers: dict[str, Speaker] = {}
@@ -32,11 +32,6 @@ class Home:
         self.light_groups: dict[str, LightGroup] = {}
 
     async def initialise(self, db_path: Path):
-        # Connect to Tvs via all adb clients
-        logger.info("Connecting to {} TVs", len(self.adb_clients))
-        for adb_client in self.adb_clients.values():
-            await adb_client.connect()
-
         # Build Etienne owned objects
         self._init_lights()
         self._init_speakers(db_path)
@@ -77,11 +72,14 @@ class Home:
     def _init_tvs(self):
         for device_id, config in self.config.tvs.items():
             self.tvs[device_id] = TV(
-                device_id=device_id,
-                adb_client=self.adb_clients[device_id],
-                ha_entity_id=config.ha_entity_id,
+                device_id,
                 ha_client=self.ha_client,
+                ha_entity_id=config.ha_entity_id,
+
                 display_name=config.display_name,
+                ha_remote_entity_id=config.ha_remote_entity_id,
+                jellyfin_client=self.jellyfin_client,
+                jellyfin_device_id=config.jellyfin_device_id,
             )
 
     def _init_light_groups(self):
@@ -99,7 +97,11 @@ class Home:
             )
 
     async def close(self) -> None:
-        await self.ha_client.close()
+        try:
+            await self.ha_client.close()
+        finally:
+            if self.jellyfin_client is not None:
+                await self.jellyfin_client.close()
 
     def get_device_map(self) -> dict[str, Device]:
         """Return devices by keys such as lights:kitchen.devices.main."""
@@ -145,7 +147,9 @@ class Home:
         # Read each registered light directly from Home Assistant.
         if "lights" in device_types:
             for device_key, light in self.lights.items():
-                home_state[f"lights:{device_key}"] = await self._read_device_state(light)
+                home_state[f"lights:{device_key}"] = await self._read_device_state(
+                    light
+                )
 
         # Read each registered TV directly from Home Assistant.
         if "tvs" in device_types:
@@ -174,7 +178,9 @@ class Home:
         # Convert the response to each speaker's current playback details.
         speaker_states = {}
         for device_id, speaker in self.speakers.items():
-            state = await speaker.get_state(snapshot) # Get state requires a snapshot to extract data from
+            state = await speaker.get_state(
+                snapshot
+            )  # Get state requires a snapshot to extract data from
             speaker_states[f"speakers:{device_id}"] = state.model_dump(mode="json")
 
         return speaker_states
@@ -209,7 +215,6 @@ class Home:
         inventory = []
 
         for device_key, device in devices.items():
-
             # Skip light groups as they don't contribute to inventory
             if isinstance(device, LightGroup):
                 continue

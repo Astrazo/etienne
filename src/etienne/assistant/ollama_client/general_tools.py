@@ -18,5 +18,6 @@ ddgs = DuckDuckGoSearchResults(
     ),
 )
 
+
 def get_general_tools():
     return [ddgs]
