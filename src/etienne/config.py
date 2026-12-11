@@ -34,6 +34,8 @@ class TVConfig(BaseModel):
     ha_remote_entity_id: str | None = Field(
         default=None, pattern=r"^remote\.[a-z0-9_]+$"
     )
+    adb_host: str | None = Field(default=None, min_length=1)
+    adb_port: int = Field(default=5555, ge=1, le=65535)
     jellyfin_device_id: str | None = Field(default=None, min_length=1)
     display_name: str | None = None
 

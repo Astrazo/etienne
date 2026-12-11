@@ -41,23 +41,21 @@ def tv_service_errors(service: str) -> Generator[None]:
         ) from error
 
 
-@tv_router.get("/{device_id}/state")
-async def get_state(tv: TVDependency):
+@tv_router.post("/{device_id}/turn_off")
+async def turn_on(tv: TVDependency):
     with tv_service_errors("Home Assistant"):
-        return await tv.get_state()
+        return await tv.turn_on()
+
+@tv_router.post("/{device_id}/turn_on")
+async def turn_off(tv: TVDependency):
+    with tv_service_errors("Home Assistant"):
+        return await tv.turn_off()
 
 
 @tv_router.post("/{device_id}/remote/key")
 async def send_key(command: TVKey, tv: TVDependency):
     with tv_service_errors("Home Assistant"):
         await tv.send_key(command)
-    return {"status": "submitted"}
-
-
-@tv_router.post("/{device_id}/remote/activity")
-async def open_activity(app: TVText, tv: TVDependency):
-    with tv_service_errors("Home Assistant"):
-        await tv.open_app(app)
     return {"status": "submitted"}
 
 

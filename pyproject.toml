@@ -29,6 +29,7 @@ dependencies = [
     "uvicorn>=0.54.0",
     "tzdata>=2026.6",
     "webcolors>=25.10.0",
+    "adb-shell[async]>=0.4.4",
 ]
 
 [project.scripts]

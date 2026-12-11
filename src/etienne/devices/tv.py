@@ -7,6 +7,7 @@ from loguru import logger
 from pydantic import Field, StringConstraints, validate_call
 
 from ..integrations import HomeAssistantClient, JellyfinClient
+from ..integrations.adb import AdbClient
 from ..integrations.jellyfin import JellyfinSessionUnavailable
 from .models import TvState
 
@@ -17,12 +18,12 @@ TVKey = Literal[
 TVText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 SeasonNumber = Annotated[int, Field(ge=0)]
 
-APP_LINKS: dict[str, str] = {
-    "disney": "https://www.disneyplus.com",
-    "netflix": "netflix://",
+APP_PACKAGES: dict[str, str] = {
+    "disney": "com.disney.disneyplus",
+    "netflix": "com.netflix.ninja",
     "crunchyroll": "com.crunchyroll.crunchyroid",
-    "youtube": "https://www.youtube.com",
-    "jellyfin": "org.jellyfin.androidtv"
+    "youtube": "com.google.android.youtube.tv",
+    "jellyfin": "org.jellyfin.androidtv",
 }
 STARTUP_ATTEMPTS = 10
 STARTUP_POLL_SECONDS = 1
@@ -37,6 +38,7 @@ class TV:
         *,
         display_name: str | None = None,
         ha_remote_entity_id: str | None = None,
+        adb_client: AdbClient | None = None,
         jellyfin_client: JellyfinClient | None = None,
         jellyfin_device_id: str | None = None,
     ):
@@ -45,6 +47,7 @@ class TV:
         self.ha_client = ha_client
         self.ha_entity_id = ha_entity_id
         self.ha_remote_entity_id = ha_remote_entity_id
+        self.adb_client = adb_client
         self.jellyfin_client = jellyfin_client
         self.jellyfin_device_id = jellyfin_device_id
 
@@ -103,22 +106,25 @@ class TV:
 
     @validate_call
     async def open_app(self, app: TVText) -> None:
-        """Wait for the selected TV to report on before launching an app.
+        """Wait for the selected TV to report on, then launch an app over ADB.
 
         Args:
             app (TVText): App shortcut such as netflix, youtube, or jellyfin.
 
         Raises:
-            NotImplementedError: The TV has no Home Assistant remote entity configured.
+            NotImplementedError: The TV's remote or ADB connection is not configured.
             TimeoutError: The TV did not report that it was on.
         """
+        # Check launch support and resolve the app package before waking the TV.
         if self.ha_remote_entity_id is None:
             raise NotImplementedError(
                 "Launching a TV activity requires a Home Assistant remote entity"
             )
 
-        # Resolve the shortcut before sending any commands.
-        app_link = APP_LINKS[app]
+        if self.adb_client is None:
+            raise NotImplementedError(f"ADB is not configured for {self.display_name}")
+
+        package = APP_PACKAGES[app]
 
         # Power on without an activity, then wait for the remote to confirm it.
         observation = await self.get_state()
@@ -129,13 +135,9 @@ class TV:
                 {"entity_id": self.ha_remote_entity_id},
             )
             await self._wait_until_on()
-           
-        # With the TV on, send the activity to launch the app.
-        await self.ha_client.call_service(
-            "remote",
-            "turn_on",
-            {"entity_id": self.ha_remote_entity_id, "activity": app_link},
-        )
+
+        # Ask Android to launch the TV activity for the package.
+        await self.adb_client.open_app(package)
 
     async def _wait_until_on(self) -> None:
         """Poll the remote power state until the TV reports on."""

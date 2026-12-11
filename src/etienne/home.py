@@ -11,6 +11,7 @@ from spotipy.exceptions import SpotifyException
 from .config import HomeConfig
 from .devices import TV, Device, Light, LightGroup, Speaker
 from .integrations import HomeAssistantClient, JellyfinClient, SpotifyClient
+from .integrations.adb import AdbClient
 
 
 class Home:
@@ -32,10 +33,13 @@ class Home:
         self.light_groups: dict[str, LightGroup] = {}
 
     async def initialise(self, db_path: Path):
+        # Check the integration before setting up the devices that use it.
+        await self.ha_client.check_connection()
+
         # Build Etienne owned objects
         self._init_lights()
         self._init_speakers(db_path)
-        self._init_tvs()
+        await self._init_tvs()
 
         # Groups reference the devices created above; they don't create copies.
         self._init_light_groups()
@@ -69,15 +73,28 @@ class Home:
                 display_name=speaker_config.display_name,
             )
 
-    def _init_tvs(self):
+    async def _init_tvs(self) -> None:
         for device_id, config in self.config.tvs.items():
+            
+            # Configure one ADB client for this TV and try to connect at startup.
+            logger.info("Connecting ADB client for TV {}", device_id)
+            adb_client = None
+            if config.adb_host:
+                try:
+                    adb_client = AdbClient(config.adb_host, config.adb_port)
+                    await adb_client.connect()
+                except (ConnectionError, FileNotFoundError) as error:
+                    logger.warning("ADB startup for TV {}: {}", device_id, error)
+            logger.info("ADB client connected for TV {}", device_id)
+            
+            # Give the TV the same client for future app launches.
             self.tvs[device_id] = TV(
                 device_id,
                 ha_client=self.ha_client,
                 ha_entity_id=config.ha_entity_id,
-
                 display_name=config.display_name,
                 ha_remote_entity_id=config.ha_remote_entity_id,
+                adb_client=adb_client,
                 jellyfin_client=self.jellyfin_client,
                 jellyfin_device_id=config.jellyfin_device_id,
             )
@@ -97,11 +114,18 @@ class Home:
             )
 
     async def close(self) -> None:
+        # Disconnect the TV clients before closing the shared integrations.
         try:
-            await self.ha_client.close()
+            adb_clients = [tv.adb_client for tv in self.tvs.values() if tv.adb_client]
+            await asyncio.gather(*(client.close() for client in adb_clients))
         finally:
-            if self.jellyfin_client is not None:
-                await self.jellyfin_client.close()
+            try:
+                # CLose HA Client
+                await self.ha_client.close()
+            finally:
+                # CLose Jellyfin Clients
+                if self.jellyfin_client is not None:
+                    await self.jellyfin_client.close()
 
     def get_device_map(self) -> dict[str, Device]:
         """Return devices by keys such as lights:kitchen.devices.main."""

@@ -5,6 +5,7 @@ Returns:
 """
 
 import httpx
+from loguru import logger
 
 
 class HomeAssistantClient:
@@ -15,6 +16,20 @@ class HomeAssistantClient:
                 "Authorization": f"Bearer {token}",
             },
         )
+
+    async def check_connection(self) -> None:
+        """Log whether the authenticated Home Assistant API responds at startup."""
+        try:
+            response = await self.client.get("/api/", timeout=3.0)
+            response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            logger.warning(
+                "Home Assistant startup check returned HTTP {}", error.response.status_code
+            )
+        except httpx.RequestError as error:
+            logger.warning("Could not reach Home Assistant at startup: {}", error)
+        else:
+            logger.info("Home Assistant API is reachable")
 
     async def get_state(self, entity_id: str) -> dict:
         """Read HA's latest known entity state, without forcing a device refresh.
