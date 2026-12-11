@@ -24,7 +24,8 @@ class HomeAssistantClient:
             response.raise_for_status()
         except httpx.HTTPStatusError as error:
             logger.warning(
-                "Home Assistant startup check returned HTTP {}", error.response.status_code
+                "Home Assistant startup check returned HTTP {}",
+                error.response.status_code,
             )
         except httpx.RequestError as error:
             logger.warning("Could not reach Home Assistant at startup: {}", error)

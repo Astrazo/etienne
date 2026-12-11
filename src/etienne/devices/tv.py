@@ -29,6 +29,18 @@ STARTUP_ATTEMPTS = 10
 STARTUP_POLL_SECONDS = 1
 
 
+class JellyfinItemNotFound(LookupError):
+    """No library item matches the playback request."""
+
+
+class JellyfinItemAmbiguous(LookupError):
+    """More than one library item matches the playback request."""
+
+
+class JellyfinSeasonRequired(ValueError):
+    """An episode number was supplied without its season number."""
+
+
 class TV:
     def __init__(
         self,
@@ -61,7 +73,7 @@ class TV:
         # Fetch and validate the Home Assistant observation.
         response = await self.ha_client.get_state(self.ha_remote_entity_id)
         return TvState.model_validate(response)
-    
+
     async def turn_on(self) -> None:
         """Turn on this TV."""
         await self.ha_client.call_service(
@@ -100,7 +112,7 @@ class TV:
             )
         else:
             raise NotImplementedError(
-                "The HA remote entity id is required to send key commands, and has not been provided." \
+                "The HA remote entity id is required to send key commands, and has not been provided."
                 "No call to the TV has been made."
             )
 
@@ -149,53 +161,127 @@ class TV:
                 logger.info("The TV is now on.")
                 return
 
-        raise TimeoutError("The TV did not report that it was on before launching the app")
+        raise TimeoutError(
+            "The TV did not report that it was on before launching the app"
+        )
 
-    @validate_call
-    async def search_on_jellyfin(self, title: TVText) -> list[dict]:
-        """Search Jellyfin when the user wants to find or play a title.
+    async def _search_on_jellyfin(
+        self,
+        title: TVText,
+        season: SeasonNumber | None = None,
+        episode: int | None = None,
+    ) -> UUID:
+        """Resolve a movie, series, or episode title to a single Jellyfin item ID.
 
         Args:
-            title (TVText): Movie, series, or episode title. For a numbered episode,
-                search by series title, then call list_jellyfin_episodes.
+            title (TVText): Movie, series, or episode title.
+            season (int | None): Match episodes in this season when provided.
+            episode (int | None): Match this episode number within the supplied season.
 
         Raises:
+            JellyfinSeasonRequired: An episode number was given without a season.
             NotImplementedError: Jellyfin is not configured.
-
-        Returns:
-            list[dict]: Matches with IDs, titles, types, and available metadata.
-                An empty list means no matches.
+            JellyfinItemNotFound: No item matches the title and optional numbers.
+            JellyfinItemAmbiguous: More details are needed to select an item.
         """
+        # Validate the request before searching the library.
+        if episode is not None and season is None:
+            raise JellyfinSeasonRequired(
+                "Specify a season when requesting an episode number."
+            )
         if self.jellyfin_client is None:
             raise NotImplementedError("Jellyfin is not configured")
+
+        # Run a raw search on the title in Jellyfin
         items = await self.jellyfin_client.search(title)
-        return [item.model_dump(mode="json", exclude_none=True) for item in items]
+
+        # If a season is supplied, only keep series and episodes
+        if season is not None:
+            items = [item for item in items if item.type in ("Series", "Episode")]
+
+        # Check for any exact matches, and if there is, reduce items down to that
+        requested_title = title.strip().casefold()
+        exact_matches = [
+            item for item in items if item.name.casefold() == requested_title
+        ]
+        if exact_matches:
+            items = exact_matches
+
+        # If the season is provided, find all candidates for this season
+        if season is not None:
+            item_ids: set[UUID] = set()
+            for item in items:
+                if item.type == "Series":
+                    candidates = await self.jellyfin_client.list_episodes(
+                        item.id, season
+                    )
+                else:
+                    candidates = [item]
+
+                # COnfirm each andidate is valid, and add to potential list
+                for candidate in candidates:
+                    if candidate.season != season:
+                        continue
+                    if episode is not None and candidate.episode != episode:
+                        continue
+                    item_ids.add(candidate.id)
+        # IF season is none, we can't filter by anything so just build the set of ids
+        else:
+            item_ids = {item.id for item in items}
+
+        # Resolve exactly one item before attempting playback.
+        if not item_ids:
+            raise JellyfinItemNotFound(f"No Jellyfin item matches {title!r}.")
+        if len(item_ids) > 1:
+            raise JellyfinItemAmbiguous(
+                f"Multiple Jellyfin items match {title!r}. Please specify a more "
+                "specific title or the season and episode number."
+            )
+
+        # If all cheks pass, take the item id and return it
+        return item_ids.pop()
 
     @validate_call
-    async def play_on_jellyfin(self, item_id: UUID) -> str:
-        """Wake the selected TV if needed and request playback of an identified item.
+    async def play_on_jellyfin(
+        self,
+        title: TVText,
+        season: SeasonNumber | None = None,
+        episode: int | None = None,
+    ) -> str:
+        """Play a Jellyfin title or an item with a known ID.
 
         Args:
-            item_id (UUID): The matching movie or episode ID from search_jellyfin
-                or list_jellyfin_episodes. Ask the user if several matches fit.
+            title (str): A title to search for.
+            season (int | None): The season number when searching by title.
+            episode (int | None): The episode number when searching by title.
 
         Raises:
             NotImplementedError: Jellyfin playback is not configured for this TV.
-            TimeoutError: The TV did not report that it was on.
-            JellyfinSessionUnavailable: The TV has no usable Jellyfin session.
+            JellyfinSeasonRequired: An episode number was given without a season.
+            JellyfinItemNotFound: No item matches the request.
+            JellyfinItemAmbiguous: More details are needed to select an item.
 
         Returns:
             str: Confirmation that Jellyfin accepted the playback request.
         """
-        if self.jellyfin_client is None or self.jellyfin_device_id is None:
-            raise NotImplementedError("Jellyfin playback is not configured for this TV")
+        # Check both the server connection and the TV's playback target.
+        if self.jellyfin_client is None:
+            raise NotImplementedError("Jellyfin server is not configured")
+        if self.jellyfin_device_id is None:
+            raise NotImplementedError(
+                f"Set jellyfin_device_id for {self.display_name} to enable Jellyfin playback"
+            )
 
-        # If the TV is off, wake it and open Jellyfin.
+        # Resolve a title before waking the TV.
+        item_id = await self._search_on_jellyfin(title, season, episode)
+
+        # Open Jellyfin if needed and allow time for its session to connect.
         observation = await self.get_state()
         attempts = 1
-
-        # IF the TV is off, open jellyfin
-        if observation.state in ("off", "standby"):
+        if (
+            observation.state in ("off", "standby")
+            or observation.attributes.app_name != APP_PACKAGES["jellyfin"]
+        ):
             await self.open_app("jellyfin")
             attempts = STARTUP_ATTEMPTS
 
@@ -219,6 +305,6 @@ class TV:
             self.get_state,
             self.send_key,
             self.open_app,
-            self.search_on_jellyfin,
+            self._search_on_jellyfin,
             self.play_on_jellyfin,
         ]

@@ -24,8 +24,8 @@ class JellyfinItems(BaseModel):
 
 
 class JellyfinSession(BaseModel):
-    session_id: str = Field(validation_alias="Id") # Jellyfin Session ID
-    device_id: str = Field(validation_alias="DeviceId") # TV ID
+    session_id: str = Field(validation_alias="Id")  # Jellyfin Session ID
+    device_id: str = Field(validation_alias="DeviceId")  # TV ID
     is_active: bool = Field(default=False, validation_alias="IsActive")
     supports_remote_control: bool = Field(
         default=False, validation_alias="SupportsRemoteControl"
@@ -72,26 +72,26 @@ class JellyfinClient:
         response.raise_for_status()
         return JellyfinItems.model_validate_json(response.content).items
 
-    async def list_episodes(self, series_id: UUID, season: int) -> list[JellyfinItem]:
-        """Resolve season and episode numbers through Jellyfin's series metadata.
+    async def list_episodes(
+        self, series_id: UUID, season: int | None = None
+    ) -> list[JellyfinItem]:
+        """List available episodes for a series, optionally limited to a season."""
 
-        Args:
-            series_id (UUID): _description_
-            season (int): _description_
+        # Omit the season parameter to look across the whole series.
+        params: dict[str, str | int] = {"isMissing": "false"}
+        if season is not None:
+            params["season"] = season
 
-        Returns:
-            list[JellyfinItem]: _description_
-        """
-        
+        # Fetch episodes from the matched series.
         response = await self.client.get(
             f"Shows/{series_id.hex}/Episodes",
-            params={"season": season, "isMissing": "false"},
+            params=params,
         )
         response.raise_for_status()
         return JellyfinItems.model_validate_json(response.content).items
 
     async def play(self, device_id: str, item_id: UUID) -> None:
-        """ Find the current controllable video session for this configured device.
+        """Find the current controllable video session for this configured device.
 
         Args:
             device_id (str): The ID of the device (most likely a TV)
@@ -104,18 +104,19 @@ class JellyfinClient:
         # Ask for all active sessions
         response = await self.client.get("Sessions", params={"deviceId": device_id})
         response.raise_for_status()
-        
+
         # PArse into a list of Jellyfin Sessions
         sessions = TypeAdapter(list[JellyfinSession]).validate_json(response.content)
-        
+
         # Find the correct session
         matches = []
         for session in sessions:
             if (
-                session.device_id == device_id # same device ID
-                and session.is_active # session is active
-                and session.supports_remote_control # session supports remote control
-                and "Video" in session.playable_media_types # session supports video playback
+                session.device_id == device_id  # same device ID
+                and session.is_active  # session is active
+                and session.supports_remote_control  # session supports remote control
+                and "Video"
+                in session.playable_media_types  # session supports video playback
             ):
                 matches.append(session)
 

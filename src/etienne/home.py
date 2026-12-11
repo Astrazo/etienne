@@ -75,7 +75,6 @@ class Home:
 
     async def _init_tvs(self) -> None:
         for device_id, config in self.config.tvs.items():
-            
             # Configure one ADB client for this TV and try to connect at startup.
             logger.info("Connecting ADB client for TV {}", device_id)
             adb_client = None
@@ -86,7 +85,7 @@ class Home:
                 except (ConnectionError, FileNotFoundError) as error:
                     logger.warning("ADB startup for TV {}: {}", device_id, error)
             logger.info("ADB client connected for TV {}", device_id)
-            
+
             # Give the TV the same client for future app launches.
             self.tvs[device_id] = TV(
                 device_id,

@@ -92,9 +92,9 @@ async def handle_device_request(
     ollama_client: OllamaClient,
 ) -> dict[str, Any]:
     """Execute the request using the selected device's tools and return its response."""
-    
+
     device_type, selected_device_key = device_key.split(":", maxsplit=1)
-    
+
     # Get tools and state from the device
     tools = device.get_tools()
 

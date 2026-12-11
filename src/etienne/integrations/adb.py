@@ -47,14 +47,12 @@ class AdbClient:
 
     async def open_app(self, package: str) -> None:
         """Start the installed package's Android TV launcher activity."""
-        
+
         # Build the command
         launcher_intent = (
             "-a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER"
         )
-        resolve_command = (
-            f"cmd package resolve-activity --brief {launcher_intent} -p {quote(package)}"
-        )
+        resolve_command = f"cmd package resolve-activity --brief {launcher_intent} -p {quote(package)}"
 
         # Keep launch requests from racing a reconnect on the same TV.
         async with self._launch_lock:
@@ -65,22 +63,30 @@ class AdbClient:
                     resolution = await self._device.shell(resolve_command, timeout_s=5)
                     lines = resolution.strip().splitlines()
                     if not lines or not lines[-1].startswith(f"{package}/"):
-                        raise RuntimeError(f"No Android TV launcher activity found for {package}")
+                        raise RuntimeError(
+                            f"No Android TV launcher activity found for {package}"
+                        )
                     component = lines[-1]
 
                     # Launch the resolved component and wait for Android's result.
-                    launch_command = f"am start -W {launcher_intent} -n {quote(component)}"
+                    launch_command = (
+                        f"am start -W {launcher_intent} -n {quote(component)}"
+                    )
                     result = await self._device.shell(launch_command, timeout_s=10)
+                    if "Status: ok" not in result.splitlines():
+                        raise RuntimeError(
+                            f"Android could not launch {package}: {result.strip()}"
+                        )
+
+                    # Dismiss the screensaver, which can stay in front of an app
+                    # even after Android reports a successful launch.
+                    await self._device.shell("input keyevent KEYCODE_WAKEUP", timeout_s=5)
                 except CONNECTION_ERRORS as error:
                     # The TV may drop its ADB connection while asleep.
                     await self.close()
                     if attempt == 1:
                         raise ConnectionError("Lost the TV's ADB connection") from error
                 else:
-                    if "Status: ok" not in result.splitlines():
-                        raise RuntimeError(
-                            f"Android could not launch {package}: {result.strip()}"
-                        )
                     return
 
     async def close(self) -> None:
